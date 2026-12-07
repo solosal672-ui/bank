@@ -1,0 +1,68 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+    
+    function isAdmin() {
+      return isSignedIn() && 
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'superadmin', 'super_admin'];
+    }
+
+    function isCoordinator() {
+      return isSignedIn() && 
+             exists(/databases/$(database)/documents/users/$(request.auth.uid)) && 
+             get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'coordinator';
+    }
+
+    function isAdminOrCoordinator() {
+      return isAdmin() || isCoordinator();
+    }
+
+    match /users/{userId} {
+      allow read: if isSignedIn() && (request.auth.uid == userId || isAdminOrCoordinator());
+      allow list: if isSignedIn(); // Allow listing for transfer search
+      
+      // Admins and Coordinators can create users client-side
+      allow create: if isAdminOrCoordinator() || (isSignedIn() && request.auth.uid == userId);
+      
+      // Users can update their own balance and others' balances for transfers
+      allow update: if isSignedIn();
+      
+      allow delete: if isAdmin();
+      
+      match /transactions/{transactionId} {
+        // Allow users to create transactions for themselves or other users during transfers
+        allow read, write: if isSignedIn();
+      }
+      
+      match /virtualCards/{cardId} {
+        // Users can create/update their own cards. All users can read for transfer routing.
+        allow read: if isSignedIn();
+        allow write: if isSignedIn() && (request.auth.uid == userId || isAdminOrCoordinator());
+      }
+
+      match /kyc/{kycId} {
+        // Users write their own KYC docs during registration, admins can read
+        allow write: if isSignedIn() && request.auth.uid == userId;
+        allow read: if isSignedIn() && (request.auth.uid == userId || isAdminOrCoordinator());
+      }
+
+      match /login_sessions/{sessionId} {
+        // Users can read and write their own login sessions
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
+        // Admins can read all sessions
+        allow read: if isAdminOrCoordinator();
+      }
+    }
+
+    match /external_banks/{bankId} {
+      // All authenticated users can read available banks for transfers
+      allow read: if isSignedIn();
+      // Only Admins, Super Admins, and Coordinators can create, edit, or delete banks
+      allow create, update, delete: if isAdminOrCoordinator();
+    }
+  }
+}

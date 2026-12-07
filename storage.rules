@@ -1,0 +1,23 @@
+
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.role == 'admin';
+    }
+
+    // Users can read/write their own files (e.g. KYC docs)
+    match /users/{userId}/{allPaths=**} {
+      allow read, write: if isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Admins can access everything else
+    match /{allPaths=**} {
+      allow read, write: if isAdmin();
+    }
+  }
+}
